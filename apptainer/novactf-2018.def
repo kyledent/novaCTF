@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Kyle Dent
+#
+# novaCTF as of November 2018 (upstream 4f134c7): CPU, single-threaded, separate programs per step.
+# Build from the top of the repository with apptainer/build.sh.
+#
+# The base image, compiler and FFTW packages match the recipes on the benchmark-2026 branch.
+
+Bootstrap: docker
+From: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+Stage: build
+
+%arguments
+    MARCH=x86-64
+    JOBS=2
+    SOURCE_COMMIT=unknown
+    SOURCE_TREE=unknown
+
+%files
+    src /opt/build/src
+    makefile /opt/build/makefile
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends g++ make libfftw3-dev
+    mkdir -p /opt/buildtmp /opt/novactf/bin
+    export TMPDIR=/opt/buildtmp
+
+    cd /opt/build
+    # Objects from a build on the host must not be reused.
+    find src \( -name '*.o' -o -name '*.d' \) -delete
+    # The makefile's own compiler line, plus the CPU target.
+    make -j {{ JOBS }} CXX="g++ -O3 -s -DNDEBUG -march={{ MARCH }}"
+    install -m 755 novaCTF /opt/novactf/bin/novaCTF
+
+    {
+        echo "variant=2018-cpu"
+        echo "source_commit={{ SOURCE_COMMIT }}"
+        echo "source_tree={{ SOURCE_TREE }}"
+        echo "flags=-O3 -s -DNDEBUG -std=c++14 -march={{ MARCH }}"
+        echo "compiler=$(g++ --version | head -n 1)"
+        echo "fftw=$(dpkg-query -W -f '${Version}' libfftw3-dev)"
+    } > /opt/novactf/BUILD_INFO
+
+Bootstrap: docker
+From: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+Stage: final
+
+%files from build
+    /opt/novactf /opt/novactf
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends libstdc++6 libfftw3-double3 libfftw3-single3 time
+    # Do not clean /tmp or /var/tmp here: Apptainer can bind the host's into %post.
+    rm -rf /var/lib/apt/lists/*
+
+%environment
+    export PATH=/opt/novactf/bin:$PATH
+
+%runscript
+    exec novaCTF "$@"
+
+%test
+    set -eu
+    cat /opt/novactf/BUILD_INFO
+    if ldd /opt/novactf/bin/novaCTF | grep "not found"; then exit 1; fi
+
+%labels
+    org.opencontainers.image.title novaCTF 2018
+    org.opencontainers.image.source https://github.com/kyledent/novaCTF
+    org.opencontainers.image.licenses GPL-3.0
