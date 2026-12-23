@@ -12,8 +12,9 @@ This version runs on the CPU only.
 
 ## What is held constant
 
-All three images use the same Ubuntu 24.04 base for the program to run in, the same `g++` and FFTW
-packages, and the same CPU target (`MARCH`, default `x86-64`). Each version keeps its own build
+All three images use the same Ubuntu 24.04 base for the program to run in, the same FFTW
+package, and the same CPU target (`MARCH`, default `x86-64`). The compiler is `g++` 13.3 in all three; the CUDA
+image can have an older Ubuntu revision of it, because NVIDIA's base image already contains one. Each version keeps its own build
 system and optimisation level (`-O3` in both). Build the images you want to compare on the same day,
 because Ubuntu can update packages; `/opt/novactf/BUILD_INFO` in each image records the source
 commit, compiler, FFTW version and flags, and `apptainer test IMAGE.sif` prints it.
