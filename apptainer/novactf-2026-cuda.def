@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Kyle Dent
+#
+# novaCTF as of December 2026 (upstream eaf5912): one pass, OpenMP, with the CUDA backend.
+# Build from the top of the repository with apptainer/build.sh cuda. Run with --nv and UseGPU 1.
+#
+# Built in NVIDIA's CUDA 12.8.1 image for Ubuntu 24.04; the final image holds only cuFFT from it
+# (the CUDA runtime is linked statically).
+
+Bootstrap: docker
+From: nvidia/cuda@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66
+Stage: build
+
+%arguments
+    MARCH=x86-64
+    JOBS=2
+    SOURCE_COMMIT=unknown
+    SOURCE_TREE=unknown
+    CUDA_ARCHS=70;75;80;86;89;90
+
+%files
+    src /opt/build/src
+    CMakeLists.txt /opt/build/CMakeLists.txt
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends g++ make cmake libfftw3-dev
+    mkdir -p /opt/buildtmp /opt/novactf/bin /opt/novactf/lib
+    export TMPDIR=/opt/buildtmp
+
+    cmake -S /opt/build -B /opt/build/out -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_COMPILER=/usr/bin/g++ -DCMAKE_CXX_FLAGS="-march={{ MARCH }}" \
+        -DNOVACTF_USE_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
+        "-DCMAKE_CUDA_ARCHITECTURES={{ CUDA_ARCHS }}"
+    cmake --build /opt/build/out -j {{ JOBS }}
+    install -m 755 /opt/build/out/novaCTF /opt/novactf/bin/novaCTF
+    cp -a /usr/local/cuda/lib64/libcufft.so.* /opt/novactf/lib/
+
+    {
+        echo "variant=2026-cuda"
+        echo "source_commit={{ SOURCE_COMMIT }}"
+        echo "source_tree={{ SOURCE_TREE }}"
+        echo "flags=-O3 -DNDEBUG -std=c++17 -fopenmp -march={{ MARCH }}"
+        echo "compiler=$(g++ --version | head -n 1)"
+        echo "fftw=$(dpkg-query -W -f '${Version}' libfftw3-dev)"
+        echo "cuda=$(/usr/local/cuda/bin/nvcc --version | tail -n 1)"
+        echo "cuda_archs={{ CUDA_ARCHS }}"
+    } > /opt/novactf/BUILD_INFO
+
+Bootstrap: docker
+From: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+Stage: final
+
+%files from build
+    /opt/novactf /opt/novactf
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends libstdc++6 libgomp1 libfftw3-single3 time
+    # Do not clean /tmp or /var/tmp here: Apptainer can bind the host's into %post.
+    rm -rf /var/lib/apt/lists/*
+
+%environment
+    export PATH=/opt/novactf/bin:$PATH
+    export LD_LIBRARY_PATH=/opt/novactf/lib:${LD_LIBRARY_PATH:-}
+
+%runscript
+    exec novaCTF "$@"
+
+%test
+    set -eu
+    cat /opt/novactf/BUILD_INFO
+    if ldd /opt/novactf/bin/novaCTF | grep "not found"; then exit 1; fi
+
+%labels
+    org.opencontainers.image.title novaCTF 2026 (CUDA)
+    org.opencontainers.image.source https://github.com/kyledent/novaCTF
+    org.opencontainers.image.licenses GPL-3.0
